@@ -76,6 +76,7 @@ lazy_static::lazy_static! {
         ("custom-rendezvous-server".to_owned(), RENDEZVOUS_SERVERS[0].to_owned()),
         ("relay-server".to_owned(), RENDEZVOUS_SERVERS[0].to_owned()),
         ("key".to_owned(), RS_PUB_KEY.to_owned()),
+        ("approve-mode".to_owned(), "click".to_owned()),
     ]));
     pub static ref OVERWRITE_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
     pub static ref DEFAULT_DISPLAY_SETTINGS: RwLock<HashMap<String, String>> = Default::default();
@@ -117,8 +118,8 @@ const CHARS: &[char] = &[
     'm', 'n', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z',
 ];
 
-pub const RENDEZVOUS_SERVERS: &[&str] = &["10.152.134.153"];
-pub const RS_PUB_KEY: &str = "2vMf2JqvW44WyFvCfz9SNcKVMVYA4+2PfFLfucTnh78=";
+pub const RENDEZVOUS_SERVERS: &[&str] = &["aide.aidorix.com"];
+pub const RS_PUB_KEY: &str = "eRv5GYSLqQuLujlQ6M6QGuxpTNXvhqYUtnnvnE2vnRc=";
 
 pub const RENDEZVOUS_PORT: i32 = 21116;
 pub const RELAY_PORT: i32 = 21117;
