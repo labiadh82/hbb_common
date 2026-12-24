@@ -2,7 +2,7 @@ use crate::{
     config::{
         keys::{OPTION_RELAY_SERVER, OPTION_WEBSOCKET_PORT},
         use_ws, Config, Socks5Server, EXE_RENDEZVOUS_SERVER, PROD_RENDEZVOUS_SERVER, RELAY_PORT,
-        RENDEZVOUS_PORT,
+        RENDEZVOUS_PORT, RENDEZVOUS_SERVERS,
     },
     protobuf::Message,
     socket_client::split_host_port,
@@ -18,7 +18,10 @@ use std::{
     io::{self, Error, ErrorKind},
     net::SocketAddr,
     pin::Pin,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU16, Ordering},
+        Arc,
+    },
     task::{Context, Poll},
     time::Duration,
 };
@@ -453,6 +456,62 @@ impl WsFramedStream {
     }
 }
 
+/// Ports on which the built-in server also answers WebSocket over TLS, tried in this order when
+/// the network blocks its regular ones.
+pub const FALLBACK_PORTS: &[u16] = &[443, 8443, 8080, 4443, 2053, 2083, 2087, 2096];
+
+static FALLBACK_PORT: AtomicU16 = AtomicU16::new(0);
+
+/// The fallback port in use, if the regular ports of the built-in server are blocked.
+pub fn get_fallback_port() -> Option<u16> {
+    match FALLBACK_PORT.load(Ordering::SeqCst) {
+        0 => None,
+        port => Some(port),
+    }
+}
+
+pub fn set_fallback_port(port: Option<u16>) {
+    FALLBACK_PORT.store(port.unwrap_or(0), Ordering::SeqCst);
+}
+
+fn is_builtin_server(host: &str) -> bool {
+    RENDEZVOUS_SERVERS
+        .iter()
+        .any(|x| x.eq_ignore_ascii_case(host))
+}
+
+/// Whether the built-in server answers WebSocket on `port`: a full handshake on the address the
+/// client then uses, since a filter may accept the connection and drop what follows.
+pub async fn is_fallback_port_open(port: u16, ms_timeout: u64) -> bool {
+    let url = format!("wss://{}:{}/ws/id", RENDEZVOUS_SERVERS[0], port);
+    matches!(
+        timeout(
+            Duration::from_millis(ms_timeout),
+            WsFramedStream::new(url, None, ms_timeout),
+        )
+        .await,
+        Ok(Ok(_))
+    )
+}
+
+/// The first of `FALLBACK_PORTS` that works. The default HTTPS port is tried alone, the others
+/// together.
+pub async fn find_fallback_port(ms_timeout: u64) -> Option<u16> {
+    let (first, others) = FALLBACK_PORTS.split_first()?;
+    if is_fallback_port_open(*first, ms_timeout).await {
+        return Some(*first);
+    }
+    futures::future::join_all(others.iter().map(|port| async move {
+        is_fallback_port_open(*port, ms_timeout)
+            .await
+            .then_some(*port)
+    }))
+    .await
+    .into_iter()
+    .flatten()
+    .next()
+}
+
 pub fn is_ws_endpoint(endpoint: &str) -> bool {
     endpoint.starts_with("ws://") || endpoint.starts_with("wss://")
 }
@@ -523,7 +582,7 @@ pub fn check_ws(endpoint: &str) -> String {
     };
     let protocol = if is_domain {
         let api_server = Config::get_option("api-server");
-        if api_server.starts_with("https") {
+        if api_server.starts_with("https") || is_builtin_server(&endpoint_host) {
             "wss"
         } else {
             "ws"
@@ -540,7 +599,7 @@ pub fn check_ws(endpoint: &str) -> String {
 fn websocket_port(host: &str, relay_server: &str) -> Option<u16> {
     let port = Config::get_option(OPTION_WEBSOCKET_PORT);
     if port.is_empty() {
-        return None;
+        return get_fallback_port().filter(|port| *port != 443 && is_builtin_server(host));
     }
     // Only servers this client is set up with, not the public fallback of get_rendezvous_server().
     let own_servers = [
